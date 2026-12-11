@@ -2,7 +2,7 @@
 
 Multi-tenant RAG platform for auditing corporate documentation (contracts, policies, ISO standards) against regulatory requirements.
 
-**Stack:** FastAPI (async) · PostgreSQL + pgvector · RabbitMQ + Celery · Redis · Neo4j (GraphRAG) · MinIO · Groq LLM · Ragas
+**Stack:** FastAPI (async) · PostgreSQL + pgvector · RabbitMQ + Celery · Redis · Neo4j (GraphRAG) · MinIO · Groq LLM · React + Vite
 
 ## Architecture
 
@@ -33,9 +33,13 @@ Multi-tenant RAG platform for auditing corporate documentation (contracts, polic
 
 **Multi-tenancy via PostgreSQL Row-Level Security.** Every tenant-scoped table has an RLS policy comparing `tenant_id` with the `app.current_tenant_id` GUC. The application binds the tenant per-transaction via `set_config(..., true)` — the SET LOCAL equivalent that accepts bind parameters (see `app/core/database.py`). Isolation is enforced by the database itself — a buggy query cannot leak another tenant's rows. Crucially, the app connects as the non-superuser `app_user` role (`docker/postgres-init/`): superusers bypass RLS entirely, so migrations run as the admin role (`ALEMBIC_DATABASE_URL`) while API and workers run RLS-restricted.
 
-**RabbitMQ as Celery broker** (Redis kept for cache + result backend): real message acks (`task_acks_late`), dead-letter exchange for poisoned messages, separate queues (`ingestion` / `graph` / `notifications`) so heavy document parsing never starves lightweight notifications.
+**RabbitMQ as Celery broker** (Redis kept for cache + result backend): real message acks (`task_acks_late`), a dead-letter exchange for failed tasks, separate queues (`ingestion` / `graph` / `evaluation` / `notifications`) so heavy document parsing never starves lightweight notifications. A task that exhausts its retries is *rejected*, not acked — by default Celery acks failures even with `acks_late`, and an acked message never reaches the DLX — and lands in the `dead_letter` queue for inspection.
 
-**MinIO object storage** for original documents, namespaced by `{tenant_id}/{document_id}/`.
+**MinIO object storage** for original documents, namespaced by `{tenant_id}/{document_id}/`. Deleting a document removes the original, its chunks, and everything extracted from it into Neo4j.
+
+**Roles:** viewers search and ask; auditors also upload and run evaluations; admins also delete documents and manage users. The role is read from the database on every request, not from the JWT, so a demotion or removal takes effect immediately.
+
+**URL import is SSRF-safe.** The URL comes from a user, but the request leaves from inside the network, next to MinIO and Neo4j. Every hop, redirects included, must resolve only to public addresses, and the connection is pinned to the address that was checked, which closes the DNS-rebinding gap (`app/integrations/drive.py`).
 
 **Hierarchical chunking.** Parsers (PyMuPDF, python-docx) emit heading-aware sections; chunks never cross section boundaries, and each chunk stores its heading breadcrumb ("Data Policy > Retention") which is prepended at embedding time — a chunk saying "the period is 5 years" still embeds near queries about the policy named only in its heading. PDF headings are detected by font-size heuristic; DOCX uses real `Heading N` styles and keeps tables in document order.
 
@@ -60,14 +64,22 @@ cp .env.example .env        # add GROQ_API_KEY / TAVILY_API_KEY
 make up                     # build + start all services
 make migrate                # apply Alembic migrations
 make seed                   # demo tenant + policy documents (waits for ingestion)
-open http://localhost:8000/docs
+open http://localhost:3000       # web UI; API docs at http://localhost:8000/docs
 ```
+
+For frontend development with hot reload: `cd frontend && npm install && npm run dev` (http://localhost:5173, proxies `/api` to port 8000).
+
+The LLM defaults to `openai/gpt-oss-120b` on Groq. For a model without reasoning support, set `LLM_REASONING_EFFORT=` (empty).
+
+Outside `DEBUG=true` the API refuses to start with the default `SECRET_KEY`.
 
 ## API surface
 
 | Endpoint | What it does |
 |---|---|
 | `POST /api/v1/auth/register` / `login` / `refresh` | tenant + JWT auth |
+| `POST /api/v1/auth/password` | change your own password |
+| `GET` / `POST /api/v1/users`, `PATCH` / `DELETE /api/v1/users/{id}` | manage workspace members (admin) |
 | `POST /api/v1/documents` | upload PDF/DOCX/MD/TXT → async ingestion |
 | `POST /api/v1/documents/import` | import from URL / Google Drive share link |
 | `POST /api/v1/search` | hybrid search (vector + FTS + graph → RRF → reranker) with citations |
@@ -89,7 +101,7 @@ Postgres is published on host port **5433** (not 5432) to avoid clashing with a 
 
 ```bash
 make test               # unit tests (SQLite, fast)
-make test-integration   # RLS isolation tests against real Postgres
+make test-integration   # RLS isolation tests against real Postgres (RUN_NEO4J=1 adds the graph tests)
 make lint
 ```
 
@@ -102,3 +114,4 @@ make lint
 - [x] Phase 5 — CRAG agent: relevance grading → query rewrite → Tavily web-search fallback → cited answers
 - [x] Phase 6 — evaluation (RAGAS metrics + /evaluation API) + PII privacy layer (regex/Presidio)
 - [x] Phase 7 — polish: demo seed script, Slack notifications, URL/Google Drive import
+- [x] Phase 8 — web UI in Docker, user management, SSRF-safe import, working dead-letter queue
