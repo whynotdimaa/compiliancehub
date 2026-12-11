@@ -12,7 +12,7 @@ export function Evaluation() {
   const [openRun, setOpenRun] = useState<string | null>(null);
   const [records, setRecords] = useState<Record<string, EvalRecord[]>>({});
   const [busy, setBusy] = useState(false);
-  const [queued, setQueued] = useState(false);
+  const [queued, setQueued] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   const refresh = useCallback(async () => {
@@ -27,20 +27,26 @@ export function Evaluation() {
     refresh();
   }, [refresh]);
 
-  // freshly queued run appears once the worker writes its rows — poll briefly
+  // a run's rows are committed together, so it appears only once it is finished
   useEffect(() => {
     if (!queued) return;
     const timer = setInterval(refresh, 6000);
-    const stop = setTimeout(() => setQueued(false), 10 * 60_000);
+    const stop = setTimeout(() => {
+      setQueued(null);
+      setError("The run has not finished in 15 minutes — check the worker logs.");
+    }, 15 * 60_000);
     return () => { clearInterval(timer); clearTimeout(stop); };
   }, [queued, refresh]);
+
+  useEffect(() => {
+    if (queued && runs?.some((run) => run.run_id === queued)) setQueued(null);
+  }, [queued, runs]);
 
   async function startRun() {
     setBusy(true);
     setError(null);
     try {
-      await api.startEvalRun();
-      setQueued(true);
+      setQueued((await api.startEvalRun()).run_id);
     } catch (err) {
       setError(err instanceof ApiError ? err.message : "Failed to queue the run");
     } finally {
@@ -77,7 +83,7 @@ export function Evaluation() {
           </p>
         </div>
         {canRun && (
-          <button className="btn btn-accent" onClick={startRun} disabled={busy}>
+          <button className="btn btn-accent" onClick={startRun} disabled={busy || queued !== null}>
             {busy ? <Spinner /> : "Run evaluation"}
           </button>
         )}

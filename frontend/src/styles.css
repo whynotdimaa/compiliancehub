@@ -290,6 +290,15 @@ table.data .doc-file { font-size: 12px; color: var(--ink-3); }
 }
 .empty .big { font-family: var(--serif); font-size: 19px; color: var(--ink-2); margin-bottom: 6px; }
 
+/* ---- team ----------------------------------------------------------------- */
+
+.section { margin-top: 36px; }
+.section h2 { font-size: 20px; margin-bottom: 14px; }
+.form-row { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 12px; align-items: end; padding: 18px; }
+.form-row .btn { justify-content: center; }
+.form-row .input, .form-row .select, .form-row .btn { height: 44px; }
+.ok-note { margin-top: 12px; color: var(--accent-deep); font-size: 13px; }
+
 /* ---- ask ------------------------------------------------------------------ */
 
 .ask-column { max-width: 780px; }

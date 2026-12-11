@@ -15,12 +15,14 @@ export interface DocumentOut {
   updated_at: string;
 }
 
+export type UserRole = "admin" | "auditor" | "viewer";
+
 export interface UserOut {
   id: string;
   tenant_id: string;
   email: string;
   full_name: string;
-  role: "admin" | "auditor" | "viewer";
+  role: UserRole;
 }
 
 export interface TokenPair {

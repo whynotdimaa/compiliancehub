@@ -73,6 +73,13 @@ export const Icons = {
       <path d="M2 20h20" />
     </svg>
   ),
+  team: (
+    <svg width="16" height="16" viewBox="0 0 24 24" {...stroke}>
+      <circle cx="9" cy="8" r="4" />
+      <path d="M2 21a7 7 0 0 1 14 0" />
+      <path d="M16 4.2a4 4 0 0 1 0 7.6M18.5 14.6A7 7 0 0 1 22 21" />
+    </svg>
+  ),
   logout: (
     <svg width="15" height="15" viewBox="0 0 24 24" {...stroke}>
       <path d="M15 4h4a1 1 0 0 1 1 1v14a1 1 0 0 1-1 1h-4" />

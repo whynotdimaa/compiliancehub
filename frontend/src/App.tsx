@@ -8,12 +8,13 @@ import { Documents } from "./pages/Documents";
 import { Evaluation } from "./pages/Evaluation";
 import { Login } from "./pages/Login";
 import { SearchPage } from "./pages/Search";
-import type { UserOut } from "./types";
+import { Team } from "./pages/Team";
+import type { TokenPair, UserOut } from "./types";
 
 interface AuthState {
   user: UserOut | null;
   ready: boolean;
-  signIn: (token: string) => Promise<void>;
+  signIn: (tokens: TokenPair) => Promise<void>;
   signOut: () => void;
 }
 
@@ -29,8 +30,8 @@ function AuthProvider({ children }: { children: React.ReactNode }) {
     setUser(null);
   }, []);
 
-  const signIn = useCallback(async (token: string) => {
-    tokenStore.set(token);
+  const signIn = useCallback(async (tokens: TokenPair) => {
+    tokenStore.set(tokens);
     setUser(await api.me());
   }, []);
 
@@ -41,7 +42,7 @@ function AuthProvider({ children }: { children: React.ReactNode }) {
       api
         .me()
         .then(setUser)
-        .catch(() => tokenStore.clear())
+        .catch(() => undefined) // request() already drops tokens the server rejected
         .finally(() => setReady(true));
     } else {
       setReady(true);
@@ -65,6 +66,7 @@ function Shell({ children }: { children: React.ReactNode }) {
           <NavLink to="/ask">{Icons.ask} Ask</NavLink>
           <NavLink to="/search">{Icons.search} Search</NavLink>
           <NavLink to="/evaluation">{Icons.gauge} Evaluation</NavLink>
+          <NavLink to="/team">{Icons.team} {user?.role === "admin" ? "Team" : "Account"}</NavLink>
         </nav>
         <div className="sidebar-footer">
           <div className="whoami">
@@ -98,6 +100,7 @@ export default function App() {
           <Route path="/ask" element={<Protected><Ask /></Protected>} />
           <Route path="/search" element={<Protected><SearchPage /></Protected>} />
           <Route path="/evaluation" element={<Protected><Evaluation /></Protected>} />
+          <Route path="/team" element={<Protected><Team /></Protected>} />
           <Route path="*" element={<Navigate to="/documents" replace />} />
         </Routes>
       </BrowserRouter>

@@ -6,10 +6,12 @@ import type {
   SearchResult,
   TokenPair,
   UserOut,
+  UserRole,
 } from "./types";
 
 const BASE = "/api/v1";
 const TOKEN_KEY = "ch_token";
+const REFRESH_KEY = "ch_refresh";
 
 export class ApiError extends Error {
   constructor(
@@ -22,11 +24,44 @@ export class ApiError extends Error {
 
 export const tokenStore = {
   get: () => localStorage.getItem(TOKEN_KEY),
-  set: (token: string) => localStorage.setItem(TOKEN_KEY, token),
-  clear: () => localStorage.removeItem(TOKEN_KEY),
+  getRefresh: () => localStorage.getItem(REFRESH_KEY),
+  set: (tokens: TokenPair) => {
+    localStorage.setItem(TOKEN_KEY, tokens.access_token);
+    localStorage.setItem(REFRESH_KEY, tokens.refresh_token);
+  },
+  clear: () => {
+    localStorage.removeItem(TOKEN_KEY);
+    localStorage.removeItem(REFRESH_KEY);
+  },
 };
 
-async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
+// Here a 401 means bad credentials, not an expired access token
+const NO_REFRESH = ["/auth/login", "/auth/register"];
+
+// Shared, so parallel requests that all hit 401 trigger a single refresh
+let refreshing: Promise<boolean> | null = null;
+
+function refreshSession(): Promise<boolean> {
+  refreshing ??= (async () => {
+    const refreshToken = tokenStore.getRefresh();
+    if (!refreshToken) return false;
+    const response = await fetch(`${BASE}/auth/refresh`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ refresh_token: refreshToken }),
+    });
+    if (response.status === 401) return false;
+    // A server hiccup is not a sign-out: surface it, keep the session
+    if (!response.ok) throw new ApiError(response.status, "Could not renew the session");
+    tokenStore.set(await response.json());
+    return true;
+  })().finally(() => {
+    refreshing = null;
+  });
+  return refreshing;
+}
+
+async function request<T>(path: string, init: RequestInit = {}, retried = false): Promise<T> {
   const headers: Record<string, string> = { ...(init.headers as Record<string, string>) };
   if (!(init.body instanceof FormData) && init.body !== undefined) {
     headers["Content-Type"] = "application/json";
@@ -36,7 +71,8 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
 
   const response = await fetch(BASE + path, { ...init, headers });
 
-  if (response.status === 401 && !path.startsWith("/auth/")) {
+  if (response.status === 401 && !NO_REFRESH.includes(path)) {
+    if (!retried && (await refreshSession())) return request<T>(path, init, true);
     tokenStore.clear();
     window.dispatchEvent(new Event("ch-unauthorized"));
   }
@@ -79,6 +115,22 @@ export const api = {
     request<TokenPair>("/auth/login", { method: "POST", body: JSON.stringify(payload) }),
 
   me: () => request<UserOut>("/auth/me"),
+
+  changePassword: (currentPassword: string, newPassword: string) =>
+    request<void>("/auth/password", {
+      method: "POST",
+      body: JSON.stringify({ current_password: currentPassword, new_password: newPassword }),
+    }),
+
+  listUsers: () => request<UserOut[]>("/users"),
+
+  createUser: (payload: { email: string; full_name: string; password: string; role: UserRole }) =>
+    request<UserOut>("/users", { method: "POST", body: JSON.stringify(payload) }),
+
+  updateUserRole: (id: string, role: UserRole) =>
+    request<UserOut>(`/users/${id}`, { method: "PATCH", body: JSON.stringify({ role }) }),
+
+  deleteUser: (id: string) => request<void>(`/users/${id}`, { method: "DELETE" }),
 
   listDocuments: () => request<DocumentOut[]>("/documents"),
 

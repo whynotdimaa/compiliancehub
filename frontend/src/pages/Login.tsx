@@ -33,7 +33,7 @@ export function Login() {
         });
       }
       const tokens = await api.login({ tenant_slug: slug, email, password });
-      await signIn(tokens.access_token);
+      await signIn(tokens);
       navigate("/documents");
     } catch (err) {
       setError(err instanceof ApiError ? err.message : "Something went wrong");
