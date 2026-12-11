@@ -12,6 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core import storage
 from app.documents.models import Document, DocumentStatus, DocumentType
+from app.graph.tasks import delete_document_graph
 from app.ingestion.tasks import ingest_document
 
 
@@ -82,3 +83,4 @@ class DocumentService:
         await anyio.to_thread.run_sync(partial(storage.delete_object, document.storage_path))
         await self.session.delete(document)
         await self.session.flush()
+        delete_document_graph.delay(str(document.id), str(document.tenant_id))

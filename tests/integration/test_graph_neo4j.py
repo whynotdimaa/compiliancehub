@@ -131,3 +131,39 @@ def test_rebuild_is_idempotent(seeded_graph, sync_driver):
             "MATCH (c:Chunk {tenant_id: $tid}) RETURN count(c) AS n", tid=str(tenant_id)
         ).single()["n"]
     assert count == 1  # chunk_b from the previous build is gone
+
+
+def test_delete_document_erases_chunks_and_orphan_entities(seeded_graph, sync_driver):
+    tenant_id, document_id, _, _ = seeded_graph
+    writer = GraphWriter(sync_driver)
+    other_document = uuid.uuid4()
+    writer.rebuild_document(
+        tenant_id=tenant_id,
+        document_id=other_document,
+        title="Other",
+        doc_type="policy",
+        chunks=[
+            ChunkEntities(
+                chunk_id=uuid.uuid4(),
+                chunk_index=0,
+                entities=[Entity(name="GDPR", type=EntityType.REGULATION)],
+            )
+        ],
+    )
+
+    # another tenant passing this document's id must not be able to delete it
+    writer.delete_document(tenant_id=uuid.uuid4(), document_id=document_id)
+    assert _counts(sync_driver, tenant_id) == {"Document": 2, "Chunk": 3, "Entity": 2}
+
+    writer.delete_document(tenant_id=tenant_id, document_id=document_id)
+    # GDPR is still mentioned by the other document; Article 30 is not
+    assert _counts(sync_driver, tenant_id) == {"Document": 1, "Chunk": 1, "Entity": 1}
+
+
+def _counts(driver, tenant_id) -> dict[str, int]:
+    with driver.session() as session:
+        rows = session.run(
+            "MATCH (n {tenant_id: $tid}) RETURN labels(n)[0] AS label, count(n) AS n",
+            tid=str(tenant_id),
+        ).data()
+    return {row["label"]: row["n"] for row in rows}

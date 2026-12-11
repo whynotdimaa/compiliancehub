@@ -2,6 +2,8 @@ from functools import lru_cache
 
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
+_INSECURE_SECRET_KEYS = {"", "change-me-in-production", "dev-secret-change-me"}
+
 
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file=".env", env_file_encoding="utf-8", extra="ignore")
@@ -21,6 +23,8 @@ class Settings(BaseSettings):
     jwt_algorithm: str = "HS256"
     access_token_expire_minutes: int = 30
     refresh_token_expire_days: int = 7
+    # The UI is served same-origin (Vite proxy / nginx); this is for other clients
+    cors_origins: list[str] = ["http://localhost:5173", "http://localhost:3000"]
 
     # PostgreSQL
     database_url: str = "postgresql+asyncpg://compliance:compliance@postgres:5432/compliancehub"
@@ -48,7 +52,10 @@ class Settings(BaseSettings):
     # LLM (OpenAI-compatible; Ollama = http://localhost:11434/v1 + any key)
     llm_base_url: str = "https://api.groq.com/openai/v1"
     groq_api_key: str = ""
-    groq_model: str = "llama-3.3-70b-versatile"
+    groq_model: str = "openai/gpt-oss-120b"
+    # Reasoning tokens are spent from max_tokens, and grading/judging needs little
+    # of them. Set to "" for providers or models that reject the parameter.
+    llm_reasoning_effort: str = "low"
     embedding_model: str = "BAAI/bge-small-en-v1.5"
     embedding_dim: int = 384
 
@@ -78,6 +85,12 @@ class Settings(BaseSettings):
     # External integrations
     tavily_api_key: str = ""
     slack_webhook_url: str = ""
+
+    def ensure_production_safe(self) -> None:
+        """Called on API startup: a publicly known key lets anyone forge tokens
+        for any tenant, so outside DEBUG it is a hard failure."""
+        if not self.debug and self.secret_key in _INSECURE_SECRET_KEYS:
+            raise RuntimeError("SECRET_KEY is a default value; set a random one or DEBUG=true")
 
 
 @lru_cache

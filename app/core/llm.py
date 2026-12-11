@@ -40,25 +40,36 @@ class LLMError(Exception):
 
 class OpenAICompatChatLLM:
     def __init__(
-        self, *, base_url: str, api_key: str, model: str, timeout: float = 60.0
+        self,
+        *,
+        base_url: str,
+        api_key: str,
+        model: str,
+        reasoning_effort: str = "",
+        timeout: float = 60.0,
     ) -> None:
         self.base_url = base_url.rstrip("/")
         self.model = model
+        self.reasoning_effort = reasoning_effort
         self._headers = {"Authorization": f"Bearer {api_key}"}
         self._timeout = timeout
 
     def _payload(self, messages: list[Message], temperature: float, max_tokens: int) -> dict:
-        return {
+        payload = {
             "model": self.model,
             "messages": messages,
             "temperature": temperature,
             "max_tokens": max_tokens,
         }
+        if self.reasoning_effort:
+            payload["reasoning_effort"] = self.reasoning_effort
+        return payload
 
     @staticmethod
     def _content(data: dict) -> str:
         try:
-            return data["choices"][0]["message"]["content"]
+            # null when a reasoning model spends all of max_tokens on thinking
+            return data["choices"][0]["message"]["content"] or ""
         except (KeyError, IndexError, TypeError) as exc:
             raise LLMError(f"Unexpected completion response shape: {data}") from exc
 
@@ -104,4 +115,5 @@ def get_llm() -> OpenAICompatChatLLM | None:
         base_url=settings.llm_base_url,
         api_key=settings.groq_api_key,
         model=settings.groq_model,
+        reasoning_effort=settings.llm_reasoning_effort,
     )

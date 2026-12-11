@@ -85,6 +85,26 @@ class GraphWriter:
             )
         return len(mention_rows)
 
+    def delete_document(self, *, tenant_id: uuid.UUID, document_id: uuid.UUID) -> None:
+        """Remove the document, its chunks, and entities nothing mentions any more."""
+        with self.driver.session() as session:
+            session.execute_write(self._delete_tx, tid=str(tenant_id), doc_id=str(document_id))
+
+    @staticmethod
+    def _delete_tx(tx, *, tid, doc_id) -> None:
+        tx.run(
+            "MATCH (c:Chunk {tenant_id: $tid, document_id: $doc_id}) DETACH DELETE c",
+            tid=tid, doc_id=doc_id,
+        )
+        tx.run(
+            "MATCH (d:Document {tenant_id: $tid, document_id: $doc_id}) DETACH DELETE d",
+            tid=tid, doc_id=doc_id,
+        )
+        tx.run(
+            "MATCH (e:Entity {tenant_id: $tid}) WHERE NOT (e)<-[:MENTIONS]-() DELETE e",
+            tid=tid,
+        )
+
     @staticmethod
     def _rebuild_tx(tx, *, tid, doc_id, title, doc_type, chunk_rows, mention_rows) -> None:
         tx.run(

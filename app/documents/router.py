@@ -10,6 +10,7 @@ from app.documents.models import DocumentType
 from app.documents.schemas import DocumentOut, DocumentStatusOut, ImportUrlRequest
 from app.documents.service import DocumentNotFoundError, DocumentService
 from app.integrations.drive import (
+    BlockedUrlError,
     RemoteDownloadError,
     RemoteFileTooLargeError,
     download_remote,
@@ -47,13 +48,13 @@ async def upload_document(
             f"Unsupported file type '{extension}'; allowed: {sorted(ALLOWED_EXTENSIONS)}",
         )
 
-    data = await file.read()
     max_bytes = settings.max_upload_mb * 1024 * 1024
-    if len(data) > max_bytes:
+    if (file.size or 0) > max_bytes:  # checked before the spooled file is read into memory
         raise HTTPException(
             status.HTTP_413_CONTENT_TOO_LARGE,
             f"File exceeds {settings.max_upload_mb} MB limit",
         )
+    data = await file.read()
     if not data:
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "File is empty")
 
@@ -80,6 +81,8 @@ async def import_document(
         content, remote_name = await download_remote(str(data.url), max_bytes=max_bytes)
     except RemoteFileTooLargeError as exc:
         raise HTTPException(status.HTTP_413_CONTENT_TOO_LARGE, str(exc)) from exc
+    except BlockedUrlError as exc:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, str(exc)) from exc
     except RemoteDownloadError as exc:
         raise HTTPException(status.HTTP_502_BAD_GATEWAY, str(exc)) from exc
 

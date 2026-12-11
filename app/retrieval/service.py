@@ -13,6 +13,7 @@ import uuid
 from collections.abc import Sequence
 from dataclasses import dataclass
 
+import anyio.to_thread
 import structlog
 from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -145,7 +146,9 @@ class HybridRetriever:
         top_k = top_k or settings.search_top_k
         candidates = settings.retrieval_candidates
 
-        query_embedding = self.embedder.embed_query(query)
+        # ONNX inference is CPU-bound: in a thread, so one search does not
+        # freeze every other request on the event loop.
+        query_embedding = await anyio.to_thread.run_sync(self.embedder.embed_query, query)
         vector_ids = await vector_search(
             self.session, query_embedding, limit=candidates, doc_types=doc_types
         )
@@ -168,7 +171,8 @@ class HybridRetriever:
         loaded = await self._load(fused_ids, doc_types=doc_types)
         ordered = [loaded[chunk_id] for chunk_id in fused_ids if chunk_id in loaded]
 
-        scores = self.reranker.rerank(query, [_passage(chunk) for chunk, _ in ordered])
+        passages = [_passage(chunk) for chunk, _ in ordered]
+        scores = await anyio.to_thread.run_sync(self.reranker.rerank, query, passages)
         reranked = sorted(
             (
                 RetrievedChunk(chunk=chunk, document=document, score=score)

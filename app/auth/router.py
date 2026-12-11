@@ -3,9 +3,10 @@ import uuid
 from fastapi import APIRouter, HTTPException, status
 from jose import JWTError
 
-from app.auth.deps import CurrentUser, PublicSession
+from app.auth.deps import CurrentUser, PublicSession, TenantSession
 from app.auth.schemas import (
     LoginRequest,
+    PasswordChangeRequest,
     RefreshRequest,
     TenantOut,
     TenantRegisterRequest,
@@ -17,7 +18,7 @@ from app.auth.service import (
     InvalidCredentialsError,
     TenantAlreadyExistsError,
 )
-from app.core.security import decode_token
+from app.core.security import decode_token, hash_password, verify_password
 
 router = APIRouter(prefix="/auth", tags=["auth"])
 
@@ -47,9 +48,24 @@ async def refresh(data: RefreshRequest, session: PublicSession) -> TokenPair:
         tenant_id = uuid.UUID(payload["tenant_id"])
     except (JWTError, KeyError, ValueError) as exc:
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Invalid refresh token") from exc
-    return await AuthService(session).refresh(user_id, tenant_id)
+    try:
+        return await AuthService(session).refresh(user_id, tenant_id)
+    except InvalidCredentialsError as exc:
+        raise HTTPException(status.HTTP_401_UNAUTHORIZED, str(exc)) from exc
 
 
 @router.get("/me", response_model=UserOut)
 async def me(user: CurrentUser) -> UserOut:
     return UserOut.model_validate(user)
+
+
+@router.post("/password", status_code=status.HTTP_204_NO_CONTENT)
+async def change_password(
+    data: PasswordChangeRequest, user: CurrentUser, session: TenantSession
+) -> None:
+    """Lets invited users replace the password their admin set for them."""
+    # 400, not 401: the token is fine, and clients treat 401 as "signed out"
+    if not verify_password(data.current_password, user.hashed_password):
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, "Current password is incorrect")
+    user.hashed_password = hash_password(data.new_password)
+    await session.flush()

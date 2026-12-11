@@ -23,7 +23,7 @@ MD_FILE = ("policy.md", b"# Policy\n\nData is kept 5 years.\n", "text/markdown")
 @pytest.fixture(autouse=True)
 def mock_infra(monkeypatch):
     """Upload tests never touch MinIO or RabbitMQ: storage and dispatch faked."""
-    state = {"uploaded": {}, "dispatched": []}
+    state = {"uploaded": {}, "dispatched": [], "graph_deleted": []}
 
     def fake_upload(path, data, content_type):
         state["uploaded"][path] = (data, content_type)
@@ -36,6 +36,10 @@ def mock_infra(monkeypatch):
     monkeypatch.setattr(
         "app.ingestion.tasks.ingest_document.delay",
         lambda *args, **kwargs: state["dispatched"].append(args),
+    )
+    monkeypatch.setattr(
+        "app.graph.tasks.delete_document_graph.delay",
+        lambda *args, **kwargs: state["graph_deleted"].append(args),
     )
     return state
 
@@ -195,6 +199,22 @@ async def test_import_too_large_maps_to_413(client: AsyncClient, admin_headers, 
     assert resp.status_code == 413
 
 
+async def test_import_blocked_url_maps_to_422(client: AsyncClient, admin_headers, mock_infra):
+    """Not mocked: a literal private address is refused before any connection."""
+    resp = await client.post(
+        f"{DOCS}/import", headers=admin_headers, json={"url": "http://127.0.0.1:9000/a.pdf"}
+    )
+    assert resp.status_code == 422
+    assert mock_infra["dispatched"] == []
+
+
+async def test_upload_too_large(client: AsyncClient, admin_headers, mock_infra, monkeypatch):
+    monkeypatch.setattr("app.documents.router.settings.max_upload_mb", 0)
+    resp = await client.post(DOCS, headers=admin_headers, files={"file": MD_FILE})
+    assert resp.status_code == 413
+    assert mock_infra["dispatched"] == []
+
+
 async def test_import_forbidden_for_viewer(client: AsyncClient, viewer_headers):
     resp = await client.post(
         f"{DOCS}/import", headers=viewer_headers, json={"url": "https://example.com/a.pdf"}
@@ -212,6 +232,7 @@ async def test_delete_admin_only(client: AsyncClient, admin_headers, viewer_head
     deleted = await client.delete(f"{DOCS}/{document_id}", headers=admin_headers)
     assert deleted.status_code == 204
     assert mock_infra["uploaded"] == {}
+    assert [args[0] for args in mock_infra["graph_deleted"]] == [document_id]
 
     gone = await client.get(f"{DOCS}/{document_id}", headers=admin_headers)
     assert gone.status_code == 404

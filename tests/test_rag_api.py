@@ -1,6 +1,7 @@
 import pytest
 from httpx import AsyncClient
 
+from app.core.llm import LLMError
 from app.rag import router as rag_router
 from app.rag.web_search import tavily_search
 from tests.test_rag_agent import FakeRetriever, ScriptedLLM, make_chunk
@@ -57,6 +58,31 @@ async def test_ask_503_without_llm(client: AsyncClient, headers, monkeypatch):
     monkeypatch.setattr(rag_router, "get_llm", lambda: None)
     resp = await client.post(ASK, json={"question": "Anything at all?"}, headers=headers)
     assert resp.status_code == 503
+
+
+async def test_ask_502_when_provider_fails(client: AsyncClient, headers, monkeypatch):
+    class BrokenLLM:
+        async def acomplete(self, messages, **kwargs):
+            raise LLMError("LLM request failed (401): key sk-secret rejected")
+
+    monkeypatch.setattr(rag_router, "get_llm", BrokenLLM)
+    monkeypatch.setattr(
+        rag_router, "HybridRetriever", lambda session: FakeRetriever([[make_chunk("a")] * 2])
+    )
+    resp = await client.post(ASK, json={"question": "How long is data kept?"}, headers=headers)
+    assert resp.status_code == 502
+    assert "sk-secret" not in resp.text
+
+
+async def test_ask_502_on_empty_answer(client: AsyncClient, headers, monkeypatch):
+    monkeypatch.setattr(rag_router, "get_llm", lambda: ScriptedLLM(["[true, true]", ""]))
+    monkeypatch.setattr(
+        rag_router,
+        "HybridRetriever",
+        lambda session: FakeRetriever([[make_chunk("a"), make_chunk("b")]]),
+    )
+    resp = await client.post(ASK, json={"question": "How long is data kept?"}, headers=headers)
+    assert resp.status_code == 502
 
 
 async def test_ask_requires_auth(client: AsyncClient):

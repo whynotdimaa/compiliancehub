@@ -1,12 +1,16 @@
+import httpx
+import structlog
 from fastapi import APIRouter, HTTPException, status
 
 from app.auth.deps import CurrentUser, TenantSession
-from app.core.llm import get_llm
+from app.core.llm import LLMError, get_llm
 from app.privacy.masking import get_masker
 from app.rag.agent import AgentOutcome, CRAGAgent
 from app.rag.schemas import AskRequest, AskResponse, Citation
 from app.rag.web_search import tavily_search
 from app.retrieval.service import HybridRetriever
+
+logger = structlog.get_logger()
 
 router = APIRouter(prefix="/ask", tags=["rag"])
 
@@ -26,7 +30,18 @@ async def ask(data: AskRequest, user: CurrentUser, session: TenantSession) -> As
         web_search=tavily_search,
         masker=get_masker(),
     )
-    outcome = await agent.ask(data.question, doc_types=data.doc_types)
+    try:
+        outcome = await agent.ask(data.question, doc_types=data.doc_types)
+    except (LLMError, httpx.HTTPError) as exc:
+        logger.error("ask_llm_failed", error=str(exc))  # provider detail stays in the logs
+        raise HTTPException(
+            status.HTTP_502_BAD_GATEWAY, "The LLM provider is unavailable, try again shortly"
+        ) from exc
+    if not outcome.answer.strip():
+        logger.error("ask_empty_answer")
+        raise HTTPException(
+            status.HTTP_502_BAD_GATEWAY, "The LLM returned an empty answer, try again"
+        )
     return AskResponse(
         question=data.question,
         answer=outcome.answer,

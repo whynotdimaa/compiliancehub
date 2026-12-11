@@ -70,6 +70,12 @@ class AuthService:
         )
 
     async def refresh(self, user_id: uuid.UUID, tenant_id: uuid.UUID) -> TokenPair:
+        # A removed user must not keep minting tokens until the refresh expires
+        exists = await self._session.scalar(
+            select(User.id).where(User.id == user_id, User.tenant_id == tenant_id)
+        )
+        if exists is None:
+            raise InvalidCredentialsError("User no longer exists")
         return TokenPair(
             access_token=create_access_token(user_id, tenant_id),
             refresh_token=create_refresh_token(user_id, tenant_id),

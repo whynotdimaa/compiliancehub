@@ -11,6 +11,7 @@ from app.evaluation.router import router as evaluation_router
 from app.health import router as health_router
 from app.rag.router import router as ask_router
 from app.retrieval.router import router as search_router
+from app.tenants.router import router as users_router
 
 structlog.configure(
     processors=[
@@ -25,6 +26,7 @@ logger = structlog.get_logger()
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    settings.ensure_production_safe()
     logger.info("startup", app=settings.app_name)
     try:
         from app.core.storage import ensure_bucket
@@ -50,14 +52,14 @@ app = FastAPI(
 
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
-    allow_credentials=True,
+    allow_origins=settings.cors_origins,  # bearer tokens, so no credentials mode
     allow_methods=["*"],
     allow_headers=["*"],
 )
 
 app.include_router(health_router)
 app.include_router(auth_router, prefix=settings.api_v1_prefix)
+app.include_router(users_router, prefix=settings.api_v1_prefix)
 app.include_router(documents_router, prefix=settings.api_v1_prefix)
 app.include_router(search_router, prefix=settings.api_v1_prefix)
 app.include_router(ask_router, prefix=settings.api_v1_prefix)

@@ -7,6 +7,7 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy import func, select
 
 from app.auth.deps import CurrentUser, TenantSession, require_role
+from app.core.llm import get_llm
 from app.evaluation.models import EvaluationRecord
 from app.evaluation.schemas import (
     EvalRecordOut,
@@ -27,6 +28,10 @@ Evaluator = Annotated[User, Depends(require_role(UserRole.ADMIN, UserRole.AUDITO
 @router.post("/runs", response_model=EvalRunQueued, status_code=status.HTTP_202_ACCEPTED)
 async def start_run(data: EvalRunRequest, user: Evaluator, session: TenantSession) -> EvalRunQueued:
     """Queue an evaluation run; omit items to use the bundled golden dataset."""
+    if get_llm() is None:  # the worker would silently skip the run
+        raise HTTPException(
+            status.HTTP_503_SERVICE_UNAVAILABLE, "LLM is not configured — set GROQ_API_KEY"
+        )
     if data.items is not None:
         items = [item.model_dump() for item in data.items]
     else:

@@ -73,3 +73,15 @@ def build_document_graph(self, document_id: str, tenant_id: str) -> None:
         raise self.retry(exc=exc, countdown=2**self.request.retries * 10) from exc
 
     log.info("graph_build_finished", chunks=len(chunks), mentions=mentions)
+
+
+@celery.task(name="app.graph.tasks.delete_document_graph", bind=True, max_retries=3)
+def delete_document_graph(self, document_id: str, tenant_id: str) -> None:
+    """Deleting a document must also erase what was extracted from it."""
+    try:
+        GraphWriter(get_sync_driver()).delete_document(
+            tenant_id=uuid.UUID(tenant_id), document_id=uuid.UUID(document_id)
+        )
+    except Exception as exc:
+        logger.warning("graph_delete_failed", document_id=document_id, error=str(exc))
+        raise self.retry(exc=exc, countdown=2**self.request.retries * 10) from exc

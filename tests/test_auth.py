@@ -1,5 +1,8 @@
 import pytest
 from httpx import AsyncClient
+from sqlalchemy import delete
+
+from app.tenants.models import User
 
 REGISTER = "/api/v1/auth/register"
 LOGIN = "/api/v1/auth/login"
@@ -75,6 +78,20 @@ async def test_refresh_flow(client: AsyncClient):
     access_token = login.json()["access_token"]
     bad = await client.post(REFRESH, json={"refresh_token": access_token})
     assert bad.status_code == 401
+
+
+async def test_refresh_rejected_for_removed_user(client: AsyncClient, session_factory):
+    await client.post(REGISTER, json=TENANT_PAYLOAD)
+    login = await client.post(
+        LOGIN,
+        json={"tenant_slug": "acme", "email": "admin@acme.com", "password": "secret-password-1"},
+    )
+    async with session_factory() as session:
+        await session.execute(delete(User))
+        await session.commit()
+
+    resp = await client.post(REFRESH, json={"refresh_token": login.json()["refresh_token"]})
+    assert resp.status_code == 401
 
 
 async def test_me_requires_auth(client: AsyncClient):

@@ -28,6 +28,7 @@ def dispatched(monkeypatch):
     monkeypatch.setattr(
         eval_router.run_evaluation, "delay", lambda *args, **kwargs: calls.append(args)
     )
+    monkeypatch.setattr(eval_router, "get_llm", lambda: object())
     return calls
 
 
@@ -81,6 +82,15 @@ async def test_start_run_with_custom_items(client: AsyncClient, admin_headers, d
     resp = await client.post(RUNS, json=payload, headers=admin_headers)
     assert resp.status_code == 202
     assert resp.json()["items"] == 1
+
+
+async def test_start_run_503_without_llm(
+    client: AsyncClient, admin_headers, dispatched, monkeypatch
+):
+    monkeypatch.setattr(eval_router, "get_llm", lambda: None)
+    resp = await client.post(RUNS, json={}, headers=admin_headers)
+    assert resp.status_code == 503
+    assert dispatched == []
 
 
 async def test_start_run_forbidden_for_viewer(client: AsyncClient, viewer_headers, dispatched):
